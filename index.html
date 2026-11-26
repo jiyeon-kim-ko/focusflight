@@ -258,7 +258,29 @@
         .sound-btn.active {
             background: #0284c7;
         }
-    </style>
+        .pronunciation-panel { display: none; margin: -5px 0 15px; }
+        .pronunciation-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .pronunciation-btn {
+            background: #24364e; color: #f8fafc; border: 1px solid #475569;
+            border-radius: 10px; padding: 12px 8px; font-size: .88rem;
+            font-weight: 600; cursor: pointer;
+        }
+        .pronunciation-btn:active { background: #075985; }
+        .pronunciation-status { text-align: center; min-height: 19px; font-size: .74rem;
+            color: #94a3b8; margin-top: 7px; }
+    
+        .group-list { max-height: 230px; overflow-y: auto; border: 1px solid #334155; border-radius: 10px; padding: 8px; background: #1e293b; }
+        .group-row { display:flex; align-items:center; gap:8px; padding:8px 5px; margin:0; cursor:pointer; }
+        .group-row input { width:18px; height:18px; flex:none; accent-color:#38bdf8; }
+        .group-row span { flex:1; }
+        .group-row small { color:#94a3b8; white-space:nowrap; }
+        .group-heading { color:#38bdf8; font-size:.76rem; padding:8px 5px 4px; font-weight:bold; }
+        .group-summary { color:#38bdf8; font-size:.82rem; margin:8px 0; line-height:1.5; }
+        .group-tools { display:flex; gap:8px; margin:6px 0; }
+        .group-tools .btn { flex:1; width:auto; margin:0; }
+        .order-row { display:flex; align-items:center; gap:8px; margin-top:10px; }
+        .order-row input { width:18px; height:18px; accent-color:#38bdf8; }
+        </style>
 </head>
 <body>
 
@@ -271,14 +293,15 @@
         <p class="desc">깃허브에서 단어장을 불러와 친구들과 실시간으로 공유됩니다.</p>
 
         <div class="form-group">
-            <label>📂 단어 그룹 선택</label>
-            <div style="display: flex; gap: 8px;">
-                <select id="group-select" style="flex: 1;">
-                    <option value="">-- 단어장 불러오는 중... --</option>
-                </select>
-                <button class="btn btn-sub" style="width: auto; margin-top:0;" onclick="document.getElementById('import-file').click()">📂 파일 열기</button>
+            <label>📂 단어 그룹 선택 (복수 선택 가능)</label>
+            <div class="group-tools">
+                <button type="button" class="btn btn-sub" onclick="clearGroups()">선택 초기화</button>
+                <button type="button" class="btn btn-sub" onclick="document.getElementById('import-file').click()">📂 파일 열기</button>
                 <input type="file" id="import-file" style="display:none" accept=".json" onchange="importBackupFile(event)">
             </div>
+            <div id="group-select" class="group-list">단어장 불러오는 중...</div>
+            <div id="group-summary" class="group-summary" aria-live="polite">선택 0개 그룹 · 0개 단어</div>
+            <label class="order-row"><input type="checkbox" id="shuffle-groups"> 선택한 단어 랜덤 섞기</label>
         </div>
 
         <div class="form-group" style="margin-top: 14px;">
@@ -327,6 +350,15 @@
         <div class="quiz-card" id="card-box" onclick="handleCardClick()">
             <div class="quiz-word" id="q-word">Loading...</div>
             <div class="quiz-hint" id="q-hint">화면을 눌러 뜻 확인하기</div>
+        </div>
+
+        <!-- 발음 버튼은 카드 바깥에 배치하여 눌러도 카드가 뒤집히지 않습니다. -->
+        <div id="pronunciation-panel" class="pronunciation-panel">
+            <div class="pronunciation-buttons">
+                <button type="button" class="pronunciation-btn" onclick="speakCurrentWord('en-US')">🇺🇸 미국식 발음 🔊</button>
+                <button type="button" class="pronunciation-btn" onclick="speakCurrentWord('en-GB')">🇬🇧 영국식 발음 🔊</button>
+            </div>
+            <p class="pronunciation-status" id="pronunciation-status" role="status" aria-live="polite"></p>
         </div>
 
         <!-- 플래시카드 전용 하단 버튼 -->
@@ -379,6 +411,50 @@
     let timerInterval = null;
     let audioCtx = null, noiseNode = null, isSoundOn = false;
     let isCardFlipped = false;
+    let availableSpeechVoices = [];
+
+    // 브라우저/운영체제에 설치된 TTS 음성을 가져옵니다.
+    function refreshSpeechVoices() {
+        if ('speechSynthesis' in window) {
+            availableSpeechVoices = window.speechSynthesis.getVoices();
+        }
+    }
+    if ('speechSynthesis' in window) {
+        refreshSpeechVoices();
+        window.speechSynthesis.addEventListener?.('voiceschanged', refreshSpeechVoices);
+    }
+
+    function stopPronunciation() {
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    }
+
+    function speakCurrentWord(locale) {
+        const status = document.getElementById('pronunciation-status');
+        if (!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) {
+            status.textContent = '이 브라우저에서는 음성 재생을 지원하지 않습니다.';
+            return;
+        }
+        const item = currentQuestions[currentIndex];
+        if (!item || !item.word) return;
+        stopPronunciation();
+        refreshSpeechVoices();
+        const utterance = new SpeechSynthesisUtterance(String(item.word));
+        utterance.lang = locale;
+        utterance.rate = 0.88;
+        utterance.pitch = 1;
+        // 요청한 국가의 음성을 우선 선택하고, 없으면 브라우저 기본 음성을 사용합니다.
+        const regionalVoices = availableSpeechVoices.filter(v => v.lang.toLowerCase().replace('_','-') === locale.toLowerCase());
+        const preferred = regionalVoices.find(v => /natural|neural|premium|enhanced/i.test(v.name)) || regionalVoices[0];
+        if (preferred) utterance.voice = preferred;
+        const label = locale === 'en-GB' ? '영국식' : '미국식';
+        status.textContent = preferred ? `🔊 ${label} 발음 재생 중` : `🔊 ${label} 음성을 요청했습니다 (기기 기본 음성으로 재생될 수 있음)`;
+        utterance.onerror = (event) => {
+            if (event.error !== 'canceled' && event.error !== 'interrupted') {
+                status.textContent = '음성 재생 실패: 브라우저의 영어 음성 설정을 확인해주세요.';
+            }
+        };
+        window.speechSynthesis.speak(utterance);
+    }
 
     function initApp() {
         renderAirports();
@@ -423,19 +499,49 @@
             loadedWordGroups = await response.json();
             updateGroupSelectUI();
         } catch (error) {
-            document.getElementById('group-select').innerHTML = '<option value="">-- 단어장 로드 실패 (우측 파일 열기 사용 가능) --</option>';
+            document.getElementById('group-select').textContent = '단어장 로드 실패 (파일 열기 사용 가능)';
         }
     }
 
+    function selectedGroupKeys() {
+        return [...document.querySelectorAll('#group-select input:checked')].map(el => el.value);
+    }
+    function selectedWordBank() {
+        const keys = selectedGroupKeys();
+        // 전체 지연단어를 선택하면 그 하위 SET은 중복 출제하지 않음.
+        return keys.filter(key => !(keys.includes('지연단어') && /^지연단어 SET \d+$/.test(key)))
+            .flatMap(key => loadedWordGroups[key]).map(item => ({...item}));
+    }
+    function updateGroupSummary() {
+        const keys = selectedGroupKeys();
+        const bank = selectedWordBank();
+        const count = selectedDifficulty === 'easy' ? (bank.filter(q => q.hasNumber === true).length || bank.length) : bank.length;
+        const overlap = keys.includes('지연단어') && keys.some(key => /^지연단어 SET \d+$/.test(key));
+        document.getElementById('group-summary').textContent = `선택 ${keys.length}개 그룹 · 학습 ${count.toLocaleString()}개 단어` + (overlap ? ' (전체 지연단어에 포함된 SET 중복 제외)' : '');
+    }
+    function clearGroups() {
+        document.querySelectorAll('#group-select input').forEach(el => el.checked = false);
+        updateGroupSummary();
+    }
     function updateGroupSelectUI() {
-        const select = document.getElementById('group-select');
-        select.innerHTML = '';
+        const list = document.getElementById('group-select');
+        list.replaceChildren();
+        let previous = '';
         Object.keys(loadedWordGroups).forEach(groupName => {
-            const opt = document.createElement('option');
-            opt.value = groupName;
-            opt.textContent = `${groupName} (${loadedWordGroups[groupName].length}개 단어)`;
-            select.appendChild(opt);
+            const category = groupName.startsWith('파워토익') ? '파워토익' : groupName.startsWith('지연단어') ? '지연단어' : '기타 단어장';
+            if (category !== previous) {
+                const heading = document.createElement('div');
+                heading.className = 'group-heading'; heading.textContent = category;
+                list.appendChild(heading); previous = category;
+            }
+            const row = document.createElement('label'); row.className = 'group-row';
+            const check = document.createElement('input'); check.type = 'checkbox'; check.value = groupName;
+            check.addEventListener('change', updateGroupSummary);
+            const name = document.createElement('span'); name.textContent = groupName === '지연단어' ? '지연단어 (전체)' : groupName;
+            const count = document.createElement('small'); count.textContent = `${loadedWordGroups[groupName].length.toLocaleString()}개`;
+            row.append(check, name, count); list.appendChild(row);
         });
+        updateGroupSummary();
     }
 
     // 폰에서 직접 json 백업 파일 열기 기능
@@ -460,16 +566,15 @@
         selectedDifficulty = diff;
         document.querySelectorAll('.seat-card').forEach(c => c.classList.remove('selected'));
         el.classList.add('selected');
+        updateGroupSummary();
     }
 
     function startFlight() {
-        const selectedGroupKey = document.getElementById('group-select').value;
-        if (!selectedGroupKey || !loadedWordGroups[selectedGroupKey]) {
-            alert("단어 그룹을 선택해주세요.");
+        const wordBank = selectedWordBank();
+        if (!wordBank.length) {
+            alert("단어 그룹을 하나 이상 선택해주세요.");
             return;
         }
-
-        let wordBank = loadedWordGroups[selectedGroupKey];
 
         if (selectedDifficulty === 'easy') {
             currentQuestions = wordBank.filter(item => item.hasNumber === true);
@@ -478,6 +583,12 @@
             currentQuestions = [...wordBank];
         }
 
+        if (document.getElementById('shuffle-groups').checked) {
+            for (let i = currentQuestions.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [currentQuestions[i], currentQuestions[j]] = [currentQuestions[j], currentQuestions[i]];
+            }
+        }
         unlearnedQuestions = [];
         currentIndex = 0;
         timeLeft = selectedAirport.time * 60;
@@ -493,6 +604,8 @@
     }
 
     function loadQuestion() {
+        stopPronunciation();
+        document.getElementById('pronunciation-status').textContent = '';
         if (currentIndex >= currentQuestions.length) {
             if (unlearnedQuestions.length > 0) {
                 currentQuestions = [...unlearnedQuestions];
@@ -514,7 +627,9 @@
         const inputArea = document.getElementById('input-area');
         const choicesArea = document.getElementById('choices-area');
         const flashcardActionArea = document.getElementById('flashcard-action-area');
-        const allMeans = currentQuestions.map(q => q.mean);
+        document.getElementById('pronunciation-panel').style.display =
+            selectedDifficulty === 'flashcard' ? 'block' : 'none';
+        const allMeans = [...new Set(currentQuestions.map(q => q.mean))];
 
         if (selectedDifficulty === 'flashcard') {
             inputArea.style.display = 'none';
@@ -557,7 +672,7 @@
             document.getElementById('q-hint').textContent = "알맞은 뜻을 보기에서 고르세요";
 
             let choices = [current.mean];
-            while(choices.length < 4 && allMeans.length >= 4) {
+            while(choices.length < Math.min(4, allMeans.length)) {
                 let randomMean = allMeans[Math.floor(Math.random() * allMeans.length)];
                 if(!choices.includes(randomMean)) choices.push(randomMean);
             }
@@ -676,6 +791,7 @@
     }
 
     function endFlight(success) {
+        stopPronunciation();
         clearInterval(timerInterval);
         stopSound();
         document.getElementById('quiz-screen').classList.remove('active');
